@@ -41,6 +41,21 @@ namespace DynamixelCSharp.Channels
         public int Read(byte[] buffer, int offset, int count) => serialPort.Read(buffer, offset, count);
 
         /// <inheritdoc/>
-        public void Dispose() => serialPort.Dispose();
+        public void Dispose()
+        {
+            // Implement IDisposable pattern cleanup for the wrapped resource.
+            // Calling Dispose on the inner SerialPort handles all necessary native cleanup.
+            if (serialPort != null)
+            {
+                serialPort.Dispose();
+            }
+            GC.SuppressFinalize(this);
+        }
+
+        ~SerialPortAdapter()
+        {
+            // Finalizer ensures disposal if the user forgets to call Dispose().
+            Dispose();
+        }
     }
 }

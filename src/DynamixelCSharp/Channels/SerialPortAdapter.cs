@@ -16,7 +16,7 @@ namespace DynamixelCSharp.Channels
         public int BytesToRead => serialPort.BytesToRead;
 
         /// <inheritdoc/>
-        public void Open(string portName, int baudRate)
+        public void Open(string portName, int baudRate, TimeSpan readTimeout)
         {
             serialPort.PortName = portName;
             serialPort.BaudRate = baudRate;
@@ -24,6 +24,12 @@ namespace DynamixelCSharp.Channels
             serialPort.DataBits = 8;
             serialPort.StopBits = StopBits.One;
             serialPort.Handshake = Handshake.None;
+
+            // Per-chunk driver timeout is pinned to the 1 ms int-ms floor. The
+            // channel applies the configured readTimeout itself via the cumulative
+            // TimeProvider deadline check; the driver's per-chunk timeout is only
+            // a safety net for an OS that blocks in Read longer than the per-chunk budget.
+            serialPort.ReadTimeout = 1;
 
             serialPort.Open();
         }

@@ -21,7 +21,8 @@ namespace DynamixelCSharp.Channels
         /// </summary>
         /// <param name="portName">Name of serial port.</param>
         /// <param name="baudRate">Baud rate of serial port.</param>
-        void Open(string portName, int baudRate);
+        /// <param name="readTimeout">Per-chunk read timeout enforced by the driver.</param>
+        void Open(string portName, int baudRate, TimeSpan readTimeout);
 
         /// <summary>
         /// Close the serial port.

@@ -6,6 +6,10 @@
 
 Unofficial cross-platform cross-arch library for the communication with dynamixel devices.
 
+# Usage notes
+
+`DynamixelSerialChannel` adds the additive public method `SendAsync(byte[] command, int responseLength, CancellationToken)` alongside the existing synchronous `Send`. The synchronous `Send` wrapper blocks the calling thread and is a thin wrapper over `SendAsync`. In sync-context callers (e.g. UI/Blazor single-threaded contexts), prefer the synchronous `Send`: an `await` on `SendAsync` from such a context may deadlock or serialize behind the blocking wrapper.
+
 # Releases
 
 https://github.com/m3nax/DynamixelCSharp/releases

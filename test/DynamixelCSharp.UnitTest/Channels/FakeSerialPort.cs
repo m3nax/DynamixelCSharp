@@ -12,6 +12,12 @@ namespace DynamixelCSharp.UnitTest.Channels
         private readonly Queue<byte> buffer = new();
 
         /// <summary>
+        /// When greater than zero, each <see cref="Read"/> returns at most this many bytes,
+        /// simulating a multi-chunk (short-read) reply.
+        /// </summary>
+        public int MaxChunkBytes { get; set; }
+
+        /// <summary>
         /// Create a new fake serial port in buffered mode: bytes enqueued with
         /// <see cref="EnqueueResponse"/> are returned by <see cref="Read"/> and
         /// counted by <see cref="BytesToRead"/>.
@@ -52,6 +58,11 @@ namespace DynamixelCSharp.UnitTest.Channels
         public int DiscardInBufferCalls { get; private set; }
 
         /// <summary>
+        /// Number of times <see cref="Read"/> has been called.
+        /// </summary>
+        public int ReadCalls { get; private set; }
+
+        /// <summary>
         /// Append bytes to the read buffer (buffered mode).
         /// </summary>
         /// <param name="bytes">Bytes to enqueue.</param>
@@ -71,8 +82,10 @@ namespace DynamixelCSharp.UnitTest.Channels
         }
 
         /// <inheritdoc/>
-        public void Open(string portName, int baudRate)
+        public void Open(string portName, int baudRate, TimeSpan readTimeout)
         {
+            // Deliberate no-op signature change: the per-chunk readTimeout is not honored by the fake;
+            // the channel applies the configured ReadTimeout itself via its cumulative TimeProvider deadline check.
         }
 
         /// <inheritdoc/>
@@ -90,6 +103,13 @@ namespace DynamixelCSharp.UnitTest.Channels
         /// <inheritdoc/>
         public int Read(byte[] buffer, int offset, int count)
         {
+            ReadCalls++;
+
+            if (MaxChunkBytes > 0 && count > MaxChunkBytes)
+            {
+                count = MaxChunkBytes;
+            }
+
             if (bytesToRead != null)
             {
                 var read = Math.Min(count, response.Length);

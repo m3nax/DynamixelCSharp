@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using DynamixelCSharp.Channels;
+using Microsoft.Extensions.Time.Testing;
 
 namespace DynamixelCSharp.UnitTest.Channels
 {
@@ -172,6 +173,244 @@ namespace DynamixelCSharp.UnitTest.Channels
 
             // Assert
             Assert.Equal(1, port.DiscardInBufferCalls);
+        }
+
+        [Fact]
+        public async Task SendAsync_NoResponse_FiresTimeoutExceptionAtReadTimeout()
+        {
+            // Arrange
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+
+            // Act
+            var task = channel.SendAsync([0xFF, 0xFF, 0x01, 0x02, 0x01, 0xFB], 6);
+            timeProvider.Advance(TimeSpan.FromMilliseconds(49));
+            var notCompleted = !task.IsCompleted;
+            timeProvider.Advance(TimeSpan.FromMilliseconds(2));
+
+            // Assert
+            Assert.True(notCompleted, "Task should not complete before the exact deadline.");
+            await Assert.ThrowsAsync<TimeoutException>(() => task);
+        }
+
+        [Fact]
+        public async Task SendAsync_ResponseArrivesWithinReadTimeout_ReturnsResponse()
+        {
+            // Arrange
+            byte[] command = [0xFF, 0xFF, 0x01, 0x02, 0x01, 0xFB];
+            byte[] reply = [0xFF, 0xFF, 0x01, 0x02, 0x00, 0xFC];
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+            port.OnWrite = _ => port.EnqueueResponse(reply);
+
+            // Act
+            var result = await channel.SendAsync(command, reply.Length);
+
+            // Assert
+            Assert.Equal(reply, result);
+            Assert.Equal(1, port.DiscardInBufferCalls);
+            Assert.Equal(0, port.BytesToRead);
+        }
+
+        [Fact]
+        public async Task SendAsync_PartialStaleBytes_DiscardsAndReturnsFreshReply()
+        {
+            // Arrange
+            byte[] command = [0xFF, 0xFF, 0x01, 0x02, 0x01, 0xFB];
+            byte[] stale = [0xFF, 0xFF, 0x01];
+            byte[] reply = [0xFF, 0xFF, 0x01, 0x02, 0x00, 0xFC];
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+            port.EnqueueResponse(stale);
+            port.OnWrite = _ => port.EnqueueResponse(reply);
+
+            // Act
+            var result = await channel.SendAsync(command, reply.Length);
+
+            // Assert
+            Assert.Equal(reply, result);
+            Assert.Equal(1, port.DiscardInBufferCalls);
+        }
+
+        [Fact]
+        public async Task SendAsync_CancelledDuringWait_ThrowsOperationCanceledException()
+        {
+            // Arrange
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+            using var cts = new CancellationTokenSource();
+
+            // Act
+            var task = channel.SendAsync([0xFF, 0xFF, 0x01, 0x02, 0x01, 0xFB], 6, cts.Token);
+            timeProvider.Advance(TimeSpan.FromMilliseconds(1));
+            cts.Cancel();
+
+            // Assert
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        }
+
+        [Fact]
+        public async Task SendAsync_CancelledDuringWait_ChannelStaysUsable_ReturnsReplyOnNextCall()
+        {
+            // Arrange
+            byte[] command = [0xFF, 0xFF, 0x01, 0x02, 0x01, 0xFB];
+            byte[] reply = [0xFF, 0xFF, 0x01, 0x02, 0x00, 0xFC];
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+            using var cts = new CancellationTokenSource();
+
+            // Act: the first call never sees a reply, then is cancelled mid-wait
+            var first = channel.SendAsync(command, reply.Length, cts.Token);
+            timeProvider.Advance(TimeSpan.FromMilliseconds(1));
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+
+            // Unplug the first wait, then enqueue a reply for the next command
+            port.OnWrite = _ => port.EnqueueResponse(reply);
+            var second = await channel.SendAsync(command, reply.Length);
+
+            // Assert
+            Assert.Equal(reply, second);
+            Assert.Equal(2, port.DiscardInBufferCalls);
+        }
+
+        [Fact]
+        public async Task SendAsync_SyncAndAsyncReturnIdenticalBytes()
+        {
+            // Arrange
+            byte[] command = [0xFF, 0xFF, 0x01, 0x02, 0x01, 0xFB];
+            byte[] reply = [0xFF, 0xFF, 0x01, 0x02, 0x00, 0xFC];
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+            port.OnWrite = _ => port.EnqueueResponse(reply);
+
+            // Act
+            var syncResult = channel.Send(command, reply.Length);
+            var asyncResult = await channel.SendAsync(command, reply.Length);
+
+            // Assert
+            Assert.Equal(reply, syncResult);
+            Assert.Equal(syncResult, asyncResult);
+        }
+
+        [Fact]
+        public async Task SendAsync_TwoOverlappingCalls_SerialisedAccess_NoInterleave()
+        {
+            // Arrange
+            byte[] command1 = [0x01, 0x02, 0x03, 0x04];
+            byte[] command2 = [0x02, 0x05, 0x06, 0x07];
+            byte[] reply1 = [0xA1, 0xA2, 0xA3, 0xA4];
+            byte[] reply2 = [0xB1, 0xB2, 0xB3, 0xB4];
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            port.OnWrite = bytes => port.EnqueueResponse(bytes[0] == 0x01 ? reply1 : reply2);
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+
+            // Act
+            var task1 = channel.SendAsync(command1, reply1.Length);
+            var task2 = channel.SendAsync(command2, reply2.Length);
+            var results = await Task.WhenAll(task1, task2);
+
+            // Assert
+            Assert.Equal(reply1, results[0]);
+            Assert.Equal(reply2, results[1]);
+            Assert.True(port.DiscardInBufferCalls >= 2);
+
+            // A following send still completes, proving the channel is not wedged.
+            var third = await channel.SendAsync(command2, reply2.Length);
+            Assert.Equal(reply2, third);
+        }
+
+        [Fact]
+        public async Task SendAsync_UpperBoundRejection_ThrowsArgumentOutOfRangeException()
+        {
+            // Arrange
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+
+            // Act
+            var act = async () => await channel.SendAsync([0xFF], DynamixelSerialChannel.MaxResponseLength + 1);
+
+            // Assert
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(act);
+            Assert.Empty(port.Written);
+            Assert.Equal(0, port.DiscardInBufferCalls);
+        }
+
+        [Fact]
+        public async Task SendAsync_ResponseLengthZero_ReturnsEmptyArray()
+        {
+            // Arrange
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+
+            // Act
+            var result = await channel.SendAsync([0xFF, 0xFF, 0x01, 0x02, 0x01, 0xFB], 0);
+
+            // Assert
+            Assert.Empty(result);
+            Assert.Equal(1, port.DiscardInBufferCalls);
+        }
+
+        [Fact]
+        public async Task SendAsync_NegativeResponseLength_ThrowsArgumentOutOfRangeException()
+        {
+            // Arrange
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+
+            // Act
+            var act = async () => await channel.SendAsync([0xFF], -1);
+
+            // Assert
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(act);
+            Assert.Empty(port.Written);
+            Assert.Equal(0, port.DiscardInBufferCalls);
+        }
+
+        [Fact]
+        public async Task SendAsync_NullCommand_ThrowsArgumentNullException()
+        {
+            // Arrange
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+
+            // Act
+            var act = async () => await channel.SendAsync(null!, 5);
+
+            // Assert
+            await Assert.ThrowsAsync<ArgumentNullException>(act);
+            Assert.Empty(port.Written);
+            Assert.Equal(0, port.DiscardInBufferCalls);
+        }
+
+        [Fact]
+        public async Task SendAsync_DisposeDuringInFlightCall_ThrowsObjectDisposedException()
+        {
+            // Arrange
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort();
+            using var channel = new DynamixelSerialChannel("COM1", 1000000, TimeSpan.FromMilliseconds(50), port, timeProvider);
+
+            // Act
+            var task = channel.SendAsync([0xFF, 0xFF, 0x01, 0x02, 0x01, 0xFB], 6);
+            timeProvider.Advance(TimeSpan.FromMilliseconds(1));
+            channel.Dispose();
+            timeProvider.Advance(TimeSpan.FromMilliseconds(60));
+
+            // Assert
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => task);
+            await Assert.ThrowsAsync<ObjectDisposedException>(async () => await channel.SendAsync([0xFF, 0xFF, 0x01, 0x02, 0x01, 0xFB], 6));
         }
     }
 }

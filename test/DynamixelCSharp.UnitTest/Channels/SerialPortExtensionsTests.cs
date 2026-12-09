@@ -1,66 +1,73 @@
-using System.Diagnostics;
 using DynamixelCSharp.Channels;
+using Microsoft.Extensions.Time.Testing;
 
 namespace DynamixelCSharp.UnitTest.Channels
 {
     public class SerialPortExtensionsTests
     {
         [Fact]
-        public void WaitForData_DataAlreadyAvailable_ReturnsWithoutException()
+        public async Task WaitForDataAsync_DataAvailableImmediately_DoesNotThrow()
         {
             // Arrange
+            var timeProvider = new FakeTimeProvider();
             using var port = new FakeSerialPort(() => 5);
 
             // Act
-            var exception = Record.Exception(() => port.WaitForData(5, TimeSpan.FromMilliseconds(500)));
+            var task = port.WaitForDataAsync(5, TimeSpan.FromMilliseconds(50), timeProvider);
 
             // Assert
-            Assert.Null(exception);
+            await task;
         }
 
         [Fact]
-        public void WaitForData_DataArrivesBeforeTimeout_DoesNotThrow()
+        public async Task WaitForDataAsync_NotEnoughData_ThrowsTimeoutExceptionAtExactDeadline()
         {
             // Arrange
-            var stopwatch = Stopwatch.StartNew();
-            using var port = new FakeSerialPort(() => stopwatch.ElapsedMilliseconds >= 20 ? 5 : 0);
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort(() => 0);
 
             // Act
-            var exception = Record.Exception(() => port.WaitForData(5, TimeSpan.FromSeconds(1)));
+            var task = port.WaitForDataAsync(5, TimeSpan.FromMilliseconds(50), timeProvider);
+            timeProvider.Advance(TimeSpan.FromMilliseconds(49));
+            var notCompleted = !task.IsCompleted;
+            timeProvider.Advance(TimeSpan.FromMilliseconds(2));
 
             // Assert
-            Assert.Null(exception);
+            Assert.True(notCompleted, "Task should not complete before the exact deadline.");
+            await Assert.ThrowsAsync<TimeoutException>(() => task);
         }
 
         [Fact]
-        public void WaitForData_MaxValueTimeout_DataArrives_DoesNotThrow()
+        public async Task WaitForDataAsync_CancelledBeforeStart_ThrowsOperationCanceledException()
         {
             // Arrange
-            var stopwatch = Stopwatch.StartNew();
-            using var port = new FakeSerialPort(() => stopwatch.ElapsedMilliseconds >= 20 ? 5 : 0);
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort(() => 0);
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
 
             // Act
-            var exception = Record.Exception(() => port.WaitForData(5, TimeSpan.MaxValue));
+            var task = port.WaitForDataAsync(5, TimeSpan.FromMilliseconds(50), timeProvider, cancellation.Token);
 
             // Assert
-            Assert.Null(exception);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
         }
 
-        [Theory]
-        [InlineData(0)]
-        [InlineData(3)]
-        public void WaitForData_NotEnoughDataWithinTimeout_ThrowsTimeoutExceptionAfterTimeout(int bytesAvailable)
+        [Fact]
+        public async Task WaitForDataAsync_CancelledDuringWait_ThrowsOperationCanceledException()
         {
             // Arrange
-            using var port = new FakeSerialPort(() => bytesAvailable);
-            var stopwatch = Stopwatch.StartNew();
+            var timeProvider = new FakeTimeProvider();
+            using var port = new FakeSerialPort(() => 0);
+            using var cancellation = new CancellationTokenSource();
 
             // Act
-            var action = () => port.WaitForData(5, TimeSpan.FromMilliseconds(50));
+            var task = port.WaitForDataAsync(5, TimeSpan.FromMilliseconds(500), timeProvider, cancellation.Token);
+            timeProvider.Advance(TimeSpan.FromMilliseconds(1));
+            cancellation.Cancel();
 
             // Assert
-            Assert.Throws<TimeoutException>(action);
-            Assert.True(stopwatch.ElapsedMilliseconds >= 45, $"Elapsed {stopwatch.ElapsedMilliseconds} ms, expected at least 45 ms.");
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
         }
     }
 }

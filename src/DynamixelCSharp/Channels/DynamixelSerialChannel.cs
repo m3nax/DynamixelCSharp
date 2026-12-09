@@ -6,14 +6,26 @@ namespace DynamixelCSharp.Channels
     public class DynamixelSerialChannel : IDynamixelChannel
     {
         /// <summary>
+        /// Upper bound for the number of bytes read from the response, in bytes (1 MiB).
+        /// </summary>
+        public const int MaxResponseLength = 1_048_576;
+
+        /// <summary>
         /// Lock object for read/write operations.
         /// </summary>
         private readonly object comLock = new();
 
         /// <summary>
+        /// Serializes send operations so a send held across an await cannot interleave with another send.
+        /// </summary>
+        private readonly SemaphoreSlim sendLock = new(1, 1);
+
+        /// <summary>
         /// Serial port used for communication.
         /// </summary>
         private readonly ISerialPort serialPort;
+
+        private readonly TimeProvider timeProvider;
 
         private bool disposedValue;
 
@@ -47,7 +59,8 @@ namespace DynamixelCSharp.Channels
         /// <param name="baudRate">Baud rate of serial port.</param>
         /// <param name="readTimeout">Read timeout.</param>
         /// <param name="serialPort">Serial port to use, or <see langword="null"/> to use a <see cref="System.IO.Ports.SerialPort"/>.</param>
-        internal DynamixelSerialChannel(string portName, int baudRate, TimeSpan readTimeout, ISerialPort? serialPort)
+        /// <param name="timeProvider">Time provider for the wait, or <see langword="null"/> to use <see cref="TimeProvider.System"/>.</param>
+        internal DynamixelSerialChannel(string portName, int baudRate, TimeSpan readTimeout, ISerialPort? serialPort, TimeProvider? timeProvider = null)
         {
             if (string.IsNullOrWhiteSpace(portName))
             {
@@ -70,6 +83,7 @@ namespace DynamixelCSharp.Channels
 
             // Created after validation, so an invalid argument does not leak a serial port.
             this.serialPort = serialPort ?? new SerialPortAdapter();
+            this.timeProvider = timeProvider ?? TimeProvider.System;
         }
 
         /// <inheritdoc/>
@@ -123,30 +137,47 @@ namespace DynamixelCSharp.Channels
         /// <inheritdoc/>
         public byte[] Send(byte[] command, int responseLength)
         {
+            return SendAsync(command, responseLength).GetAwaiter().GetResult();
+        }
+
+        /// <inheritdoc/>
+        public async Task<byte[]> SendAsync(byte[] command, int responseLength, CancellationToken cancellationToken = default)
+        {
             ArgumentNullException.ThrowIfNull(command);
+
+            if (responseLength < 0 || responseLength > MaxResponseLength)
+            {
+                throw new ArgumentOutOfRangeException(nameof(responseLength), responseLength, $"'{nameof(responseLength)}' must be between 0 and {MaxResponseLength}.");
+            }
 
             var response = new byte[responseLength];
 
-            // If channel is not open then open it.
-            if (Status != DynamixelChannelStatus.Open)
-            {
-                this.Open();
-            }
+            await sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
 
-            lock (comLock)
+            try
             {
+                // If channel is not open then open it.
+                if (Status != DynamixelChannelStatus.Open)
+                {
+                    this.Open();
+                }
+
                 // Drop bytes left over from a previous command (for example a reply that arrived
                 // after a TimeoutException). Otherwise they would be returned as this command's response.
                 serialPort.DiscardInBuffer();
 
                 this.serialPort.Write(command, 0, command.Length);
 
-                serialPort.WaitForData(responseLength, this.ReadTimeout);
+                await serialPort.WaitForDataAsync(responseLength, this.ReadTimeout, this.timeProvider, cancellationToken).ConfigureAwait(false);
 
                 serialPort.Read(response, 0, responseLength);
-            }
 
-            return response;
+                return response;
+            }
+            finally
+            {
+                sendLock.Release();
+            }
         }
 
         /// <inheritdoc/>
@@ -169,6 +200,7 @@ namespace DynamixelCSharp.Channels
                 {
                     this.Close();
                     serialPort.Dispose();
+                    sendLock.Dispose();
                 }
 
                 disposedValue = true;

@@ -1,4 +1,4 @@
-﻿namespace DynamixelCSharp.Channels
+namespace DynamixelCSharp.Channels
 {
     /// <summary>
     /// Interface represents a Dynamixel communication channel.
@@ -30,5 +30,14 @@
         /// <param name="responseLength">Number of bytes returned by the command.</param>
         /// <returns>Returns the amount of byte requested.</returns>
         byte[] Send(byte[] command, int responseLength);
+
+        /// <summary>
+        /// Send a command and read the response asynchronously.
+        /// </summary>
+        /// <param name="command">Command to send.</param>
+        /// <param name="responseLength">Number of bytes returned by the command.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>Returns the amount of byte requested.</returns>
+        Task<byte[]> SendAsync(byte[] command, int responseLength, CancellationToken cancellationToken = default);
     }
 }

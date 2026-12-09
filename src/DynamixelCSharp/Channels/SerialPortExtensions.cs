@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace DynamixelCSharp.Channels
 {
     internal static class SerialPortExtensions
@@ -11,20 +9,22 @@ namespace DynamixelCSharp.Channels
         /// <param name="port">Serial port.</param>
         /// <param name="bytesAmount">Amount of bytes to wait.</param>
         /// <param name="timeout">Timeout.</param>
-        public static void WaitForData(this ISerialPort port, int bytesAmount, TimeSpan timeout)
+        /// <param name="timeProvider">Time provider used for the wait.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>A task that completes when the data is present.</returns>
+        public static async Task WaitForDataAsync(this ISerialPort port, int bytesAmount, TimeSpan timeout, TimeProvider timeProvider, CancellationToken cancellationToken = default)
         {
-            // Stopwatch is monotonic: unlike DateTime.Now it is not affected by clock or DST changes,
-            // and it does not overflow for very large timeouts.
-            var stopwatch = Stopwatch.StartNew();
+            var start = timeProvider.GetTimestamp();
 
             while (port.BytesToRead < bytesAmount)
             {
-                if (stopwatch.Elapsed > timeout)
+                var elapsed = timeProvider.GetElapsedTime(start);
+                if (elapsed >= timeout)
                 {
                     throw new TimeoutException("Timeout reached while waiting for data.");
                 }
 
-                Thread.Sleep(1);
+                await Task.Delay(TimeSpan.FromMilliseconds(1), timeProvider, cancellationToken).ConfigureAwait(false);
             }
         }
     }

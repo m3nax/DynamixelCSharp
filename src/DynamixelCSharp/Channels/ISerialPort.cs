@@ -7,6 +7,11 @@ namespace DynamixelCSharp.Channels
     internal interface ISerialPort : IDisposable
     {
         /// <summary>
+        /// Raised when data may have arrived in the read buffer.
+        /// </summary>
+        event Action? DataReceived;
+
+        /// <summary>
         /// Number of bytes available in the read buffer.
         /// </summary>
         int BytesToRead { get; }

@@ -10,6 +10,8 @@ namespace DynamixelCSharp.UnitTest.Channels
         private readonly Func<int>? bytesToRead;
         private readonly byte[] response;
         private readonly Queue<byte> buffer = new();
+        private int inFlight;
+        private int maxInFlight;
 
         /// <summary>
         /// Create a new fake serial port in buffered mode: bytes enqueued with
@@ -33,7 +35,27 @@ namespace DynamixelCSharp.UnitTest.Channels
         }
 
         /// <inheritdoc/>
-        public int BytesToRead => bytesToRead?.Invoke() ?? buffer.Count;
+        public event Action? DataReceived;
+
+        /// <summary>
+        /// Maximum number of <see cref="DiscardInBuffer"/>..<see cref="Read"/> spans observed concurrently.
+        /// </summary>
+        public int MaxInFlight => maxInFlight;
+
+        private Func<int>? programmedBytesToRead;
+
+        /// <inheritdoc/>
+        public int BytesToRead
+        {
+            get
+            {
+                if (programmedBytesToRead is not null)
+                {
+                    return programmedBytesToRead();
+                }
+                return bytesToRead?.Invoke() ?? buffer.Count;
+            }
+        }
 
         /// <summary>
         /// Bytes passed to the last <see cref="Write"/> call.
@@ -52,7 +74,18 @@ namespace DynamixelCSharp.UnitTest.Channels
         public int DiscardInBufferCalls { get; private set; }
 
         /// <summary>
+        /// Number of times <see cref="Open"/> has been called.
+        /// </summary>
+        public int OpenCalls { get; private set; }
+
+        /// <summary>
+        /// Number of times <see cref="Close"/> has been called.
+        /// </summary>
+        public int CloseCalls { get; private set; }
+
+        /// <summary>
         /// Append bytes to the read buffer (buffered mode).
+        /// Raises <see cref="DataReceived"/> synchronously after buffering.
         /// </summary>
         /// <param name="bytes">Bytes to enqueue.</param>
         public void EnqueueResponse(byte[] bytes)
@@ -61,23 +94,51 @@ namespace DynamixelCSharp.UnitTest.Channels
             {
                 buffer.Enqueue(b);
             }
+
+            RaiseDataReceived();
         }
+
+        /// <summary>
+        /// Raise the <see cref="DataReceived"/> event without buffering any bytes.
+        /// </summary>
+        public void RaiseDataReceived()
+        {
+            DataReceived?.Invoke();
+        }
+
+        /// <summary>
+        /// Replace the programmed bytes-to-read lambda (buffered mode is used when null).
+        /// </summary>
+        public void SetBytesToRead(Func<int>? bytesToRead) => programmedBytesToRead = bytesToRead;
 
         /// <inheritdoc/>
         public void DiscardInBuffer()
         {
             DiscardInBufferCalls++;
+            var current = Interlocked.Increment(ref inFlight);
+            var max = maxInFlight;
+            while (current > max)
+            {
+                if (Interlocked.CompareExchange(ref maxInFlight, current, max) == max)
+                {
+                    break;
+                }
+
+                max = maxInFlight;
+            }
             buffer.Clear();
         }
 
         /// <inheritdoc/>
         public void Open(string portName, int baudRate)
         {
+            OpenCalls++;
         }
 
         /// <inheritdoc/>
         public void Close()
         {
+            CloseCalls++;
         }
 
         /// <inheritdoc/>
@@ -90,20 +151,22 @@ namespace DynamixelCSharp.UnitTest.Channels
         /// <inheritdoc/>
         public int Read(byte[] buffer, int offset, int count)
         {
+            int read;
             if (bytesToRead != null)
             {
-                var read = Math.Min(count, response.Length);
+                read = Math.Min(count, response.Length);
                 Array.Copy(response, 0, buffer, offset, read);
-                return read;
             }
-
-            var dequeued = Math.Min(count, this.buffer.Count);
-            for (var i = 0; i < dequeued; i++)
+            else
             {
-                buffer[offset + i] = this.buffer.Dequeue();
+                read = Math.Min(count, this.buffer.Count);
+                for (var i = 0; i < read; i++)
+                {
+                    buffer[offset + i] = this.buffer.Dequeue();
+                }
             }
-
-            return dequeued;
+            Interlocked.Decrement(ref inFlight);
+            return read;
         }
 
         /// <inheritdoc/>

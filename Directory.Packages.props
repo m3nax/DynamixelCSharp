@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Microsoft packages -->
+    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
     <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
     <PackageVersion Include="System.IO.Ports" Version="11.0.0" />

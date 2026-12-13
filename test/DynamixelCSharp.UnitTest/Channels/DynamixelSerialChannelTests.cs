@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using Microsoft.Extensions.Time.Testing;
 using DynamixelCSharp.Channels;
+using Microsoft.Extensions.Time.Testing;
 
 namespace DynamixelCSharp.UnitTest.Channels
 {
@@ -189,7 +189,7 @@ namespace DynamixelCSharp.UnitTest.Channels
             // Act: start the send on a back-grounded task. The hook fires AFTER the delay is
             // registered, so awaiting the signal guarantees the timer is pending.
             var sendTask = Task.Run(() => channel.SendAsyncCore([0xFF, 0xFF, 0x01], 6, CancellationToken.None, signal.Set));
-            signal.Wait(TimeSpan.FromSeconds(5));
+            signal.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             // Advance just enough that the timeout has NOT fired yet.
             timeProvider.Advance(TimeSpan.FromMilliseconds(49));
@@ -215,7 +215,7 @@ namespace DynamixelCSharp.UnitTest.Channels
 
             // Act
             var sendTask = Task.Run(() => channel.SendAsyncCore([0xFF, 0xFF, 0x01], 6, cts.Token, signal.Set));
-            signal.Wait(TimeSpan.FromSeconds(5));
+            signal.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             // Cancel at ~10 ms of fake time while the delay is pending.
             timeProvider.Advance(TimeSpan.FromMilliseconds(10));
@@ -239,14 +239,16 @@ namespace DynamixelCSharp.UnitTest.Channels
             // Act
             var sendTask = channel.SendAsyncCore([0xFF, 0xFF, 0x01, 0x02, 0x01, 0xFB], reply.Length, CancellationToken.None, onWaitStarted: null);
 
-            var testSide = Task.Run(async () =>
-            {
-                await Task.Delay(50); // let the send subscribe to the wait
-                port.EnqueueResponse(reply);
-            });
+            var testSide = Task.Run(
+                async () =>
+                {
+                    await Task.Delay(50).ConfigureAwait(true); // let the send subscribe to the wait
+                    port.EnqueueResponse(reply);
+                },
+                TestContext.Current.CancellationToken);
 
-            var result = await sendTask;
-            await testSide;
+            var result = await sendTask.ConfigureAwait(true);
+            await testSide.ConfigureAwait(true);
 
             // Assert: completes without any timeProvider.Advance and returns the correct reply.
             Assert.Equal(reply, result);
@@ -267,7 +269,7 @@ namespace DynamixelCSharp.UnitTest.Channels
             Assert.IsType<OperationCanceledException>(exception);
             Assert.Equal(0, port.OpenCalls);
             Assert.Equal(0, port.DiscardInBufferCalls);
-            Assert.Equal(0, port.Written.Length);
+            Assert.Empty(port.Written);
         }
 
         [Fact]
@@ -307,7 +309,7 @@ namespace DynamixelCSharp.UnitTest.Channels
             // Assert: no I/O performed.
             Assert.Equal("responseLength", exception.ParamName);
             Assert.Equal(0, port.DiscardInBufferCalls);
-            Assert.Equal(0, port.Written.Length);
+            Assert.Empty(port.Written);
         }
 
         [Fact]
@@ -323,7 +325,7 @@ namespace DynamixelCSharp.UnitTest.Channels
             // Assert: no I/O performed.
             Assert.Equal("responseLength", exception.ParamName);
             Assert.Equal(0, port.DiscardInBufferCalls);
-            Assert.Equal(0, port.Written.Length);
+            Assert.Empty(port.Written);
         }
 
         [Fact]
@@ -358,7 +360,7 @@ namespace DynamixelCSharp.UnitTest.Channels
             // Assert: no I/O performed.
             Assert.IsType<ArgumentOutOfRangeException>(exception);
             Assert.Equal(0, port.DiscardInBufferCalls);
-            Assert.Equal(0, port.Written.Length);
+            Assert.Empty(port.Written);
         }
 
         [Fact]
@@ -375,7 +377,7 @@ namespace DynamixelCSharp.UnitTest.Channels
             // Assert: no I/O performed.
             Assert.IsType<ArgumentOutOfRangeException>(exception);
             Assert.Equal(0, port.DiscardInBufferCalls);
-            Assert.Equal(0, port.Written.Length);
+            Assert.Empty(port.Written);
         }
 
         [Fact]
@@ -409,15 +411,17 @@ namespace DynamixelCSharp.UnitTest.Channels
             // Act
             var sendTask = channel.SendAsyncCore([0xFF, 0xFF, 0x01, 0x02, 0x01, 0xFB], reply.Length, CancellationToken.None, onWaitStarted: null);
 
-            var testSide = Task.Run(async () =>
-            {
-                await Task.Delay(5); // real ~5 ms delay to let the send subscribe to the wait
-                port.EnqueueResponse(reply); // enqueue + raise synchronously
-                port.RaiseDataReceived();    // explicit raise (harmless; nothing else subscribes)
-            });
+            var testSide = Task.Run(
+                async () =>
+                {
+                    await Task.Delay(5).ConfigureAwait(true); // real ~5 ms delay to let the send subscribe to the wait
+                    port.EnqueueResponse(reply); // enqueue + raise synchronously
+                    port.RaiseDataReceived();    // explicit raise (harmless; nothing else subscribes)
+                },
+                TestContext.Current.CancellationToken);
 
-            var result = await sendTask;
-            await testSide;
+            var result = await sendTask.ConfigureAwait(true);
+            await testSide.ConfigureAwait(true);
 
             // Assert: non-null response equals the reply, no exception. No elapsed<500 ms
             // timing assertion — this is smoke, not a benchmark.

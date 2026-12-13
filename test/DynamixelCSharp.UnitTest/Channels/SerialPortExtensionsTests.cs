@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using Microsoft.Extensions.Time.Testing;
 using DynamixelCSharp.Channels;
+using Microsoft.Extensions.Time.Testing;
 
 namespace DynamixelCSharp.UnitTest.Channels
 {
@@ -29,8 +29,8 @@ namespace DynamixelCSharp.UnitTest.Channels
 
             // Act: start the wait on a back-grounded task. The hook fires AFTER the delay
             // is registered, so awaiting the signal guarantees the timer is pending.
-            var waitTask = Task.Run(() => port.WaitForDataAsync(5, TimeSpan.FromMilliseconds(50), timeProvider, CancellationToken.None, signal.Set));
-            signal.Wait(TimeSpan.FromSeconds(5));
+            var waitTask = Task.Run(() => port.WaitForDataAsync(5, TimeSpan.FromMilliseconds(50), timeProvider, CancellationToken.None, signal.Set), TestContext.Current.CancellationToken);
+            signal.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             // Advance just enough that the timeout has NOT fired yet.
             timeProvider.Advance(TimeSpan.FromMilliseconds(49));
@@ -54,8 +54,8 @@ namespace DynamixelCSharp.UnitTest.Channels
             using var signal = new ManualResetEventSlim(false);
 
             // Act
-            var waitTask = Task.Run(() => port.WaitForDataAsync(5, TimeSpan.FromMilliseconds(50), timeProvider, CancellationToken.None, signal.Set));
-            signal.Wait(TimeSpan.FromSeconds(5));
+            var waitTask = Task.Run(() => port.WaitForDataAsync(5, TimeSpan.FromMilliseconds(50), timeProvider, CancellationToken.None, signal.Set), TestContext.Current.CancellationToken);
+            signal.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             // Advance 30 ms of fake time, then raise the event from the test thread.
             timeProvider.Advance(TimeSpan.FromMilliseconds(30));
@@ -84,8 +84,8 @@ namespace DynamixelCSharp.UnitTest.Channels
             using var cts = new CancellationTokenSource();
 
             // Act
-            var waitTask = Task.Run(() => port.WaitForDataAsync(5, TimeSpan.FromSeconds(1), timeProvider, cts.Token, signal.Set));
-            signal.Wait(TimeSpan.FromSeconds(5));
+            var waitTask = Task.Run(() => port.WaitForDataAsync(5, TimeSpan.FromSeconds(1), timeProvider, cts.Token, signal.Set), TestContext.Current.CancellationToken);
+            signal.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             // Cancel while the delay is pending.
             cts.Cancel();
@@ -136,14 +136,16 @@ namespace DynamixelCSharp.UnitTest.Channels
             // Act
             var waitTask = port.WaitForDataAsync(5, TimeSpan.FromSeconds(10), timeProvider, CancellationToken.None, onWaitStarted: null);
 
-            var testSide = Task.Run(async () =>
-            {
-                await Task.Delay(50); // let the wait subscribe
-                port.EnqueueResponse(new byte[5]); // enqueues + raises DataReceived synchronously
-            });
+            var testSide = Task.Run(
+                async () =>
+                {
+                    await Task.Delay(50).ConfigureAwait(true); // let the wait subscribe
+                    port.EnqueueResponse(new byte[5]); // enqueues + raises DataReceived synchronously
+                },
+                TestContext.Current.CancellationToken);
 
             var exception = await Record.ExceptionAsync(() => waitTask);
-            await testSide;
+            await testSide.ConfigureAwait(true);
 
             // Assert: completes without any Advance (the fake clock was never advanced here).
             Assert.Null(exception);
@@ -173,11 +175,13 @@ namespace DynamixelCSharp.UnitTest.Channels
             using var waited = new ManualResetEventSlim(false);
             var stopwatch = Stopwatch.StartNew();
 
-            var waitTask = Task.Run(() =>
-            {
-                port.WaitForData(5, TimeSpan.FromSeconds(1));
-                waited.Set();
-            });
+            var waitTask = Task.Run(
+                () =>
+                {
+                    port.WaitForData(5, TimeSpan.FromSeconds(1));
+                    waited.Set();
+                },
+                TestContext.Current.CancellationToken);
 
             // Give the wait time to subscribe, then raise from a test-side thread.
             Thread.Sleep(20);

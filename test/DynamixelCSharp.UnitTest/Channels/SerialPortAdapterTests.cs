@@ -2,37 +2,6 @@ using DynamixelCSharp.Channels;
 
 namespace DynamixelCSharp.UnitTest.Channels
 {
-    /// <summary>
-    /// In-memory <see cref="ISerialPortSource"/> implementation used to drive the
-    /// adapter's DataReceived wiring in a deterministic, hardware-free way.
-    /// </summary>
-    internal sealed class TestSource : ISerialPortSource
-    {
-        public event Action? DataReceived;
-
-        public int BytesToRead => 0;
-
-        public void Open(string portName, int baudRate)
-        {
-        }
-
-        public void Close()
-        {
-        }
-
-        public void DiscardInBuffer()
-        {
-        }
-
-        public void Write(byte[] buffer, int offset, int count)
-        {
-        }
-
-        public int Read(byte[] buffer, int offset, int count) => 0;
-
-        public void RaiseDataReceived() => DataReceived?.Invoke();
-    }
-
     public class SerialPortAdapterTests
     {
         [Fact]
@@ -74,5 +43,36 @@ namespace DynamixelCSharp.UnitTest.Channels
             // Assert: no exception and the adapter remains disposed cleanly.
             Assert.True(true);
         }
+    }
+
+    /// <summary>
+    /// In-memory <see cref="ISerialPortSource"/> implementation used to drive the
+    /// adapter's DataReceived wiring in a deterministic, hardware-free way.
+    /// </summary>
+    internal sealed class TestSource : ISerialPortSource
+    {
+        public event Action? DataReceived;
+
+        public int BytesToRead => 0;
+
+        public void Open(string portName, int baudRate)
+        {
+        }
+
+        public void Close()
+        {
+        }
+
+        public void DiscardInBuffer()
+        {
+        }
+
+        public void Write(byte[] buffer, int offset, int count)
+        {
+        }
+
+        public int Read(byte[] buffer, int offset, int count) => 0;
+
+        public void RaiseDataReceived() => DataReceived?.Invoke();
     }
 }

@@ -13,6 +13,8 @@ namespace DynamixelCSharp.UnitTest.Channels
         private int inFlight;
         private int maxInFlight;
 
+        private Func<int>? programmedBytesToRead;
+
         /// <summary>
         /// Create a new fake serial port in buffered mode: bytes enqueued with
         /// <see cref="EnqueueResponse"/> are returned by <see cref="Read"/> and
@@ -42,8 +44,6 @@ namespace DynamixelCSharp.UnitTest.Channels
         /// </summary>
         public int MaxInFlight => maxInFlight;
 
-        private Func<int>? programmedBytesToRead;
-
         /// <inheritdoc/>
         public int BytesToRead
         {
@@ -53,6 +53,7 @@ namespace DynamixelCSharp.UnitTest.Channels
                 {
                     return programmedBytesToRead();
                 }
+
                 return bytesToRead?.Invoke() ?? buffer.Count;
             }
         }
@@ -126,6 +127,7 @@ namespace DynamixelCSharp.UnitTest.Channels
 
                 max = maxInFlight;
             }
+
             buffer.Clear();
         }
 
@@ -165,6 +167,7 @@ namespace DynamixelCSharp.UnitTest.Channels
                     buffer[offset + i] = this.buffer.Dequeue();
                 }
             }
+
             Interlocked.Decrement(ref inFlight);
             return read;
         }

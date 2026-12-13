@@ -57,9 +57,6 @@ namespace DynamixelCSharp.Channels
         private bool isOpen;
 
         /// <summary>
-        /// Raised when data may have arrived in the read buffer.
-        /// </summary>
-        /// <summary>
         /// Create a new serial port adapter over the given source, or over a <see cref="SerialPort"/> when <paramref name="source"/> is <see langword="null"/>.
         /// </summary>
         /// <param name="source">Source to use, or <see langword="null"/> to use a <see cref="SerialPort"/>.</param>
